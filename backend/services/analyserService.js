@@ -4,6 +4,7 @@ import {
 } from '../schemas/analysisSchemas.js';
 import { generateStructuredJson } from './geminiService.js';
 import { verifyAndEnrichAnalysis } from './verificationService.js';
+import { classifyProjectAnalysisSafely } from './mlClassifierService.js';
 
 const ANALYSER_SYSTEM_INSTRUCTION = `You are BriefReady, a fast, accurate, plain-English project discovery and requirement analyst.
 
@@ -48,9 +49,11 @@ ${projectRequest}
   });
 
   const verifiedBrief = verifyAndEnrichAnalysis(rawAnalysis, projectRequest);
+  const mlClassification = await classifyProjectAnalysisSafely(projectRequest);
 
   return {
     ...verifiedBrief,
+    mlClassification,
     source,
   };
 }

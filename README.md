@@ -49,6 +49,7 @@ BriefReady bridges the communication gap between non-technical clients and softw
 | Frontend | React 18 (Vite 6), Tailwind CSS 3, React Router 6, Lucide Icons, `jsPDF` |
 | Backend | Node.js 20+ (ESM), Express 4, Helmet, CORS, Express Rate Limit, `multer`, `pdf-parse`, `mammoth` |
 | AI | Google Gemini API (`@google/genai`, `gemini-3.5-flash-lite` primary + 5-model instant failover, `store: false`) |
+| ML Classifier | Python 3 + `scikit-learn` (`TfidfVectorizer` + `LinearSVC`, two-stage `.joblib` pipelines invoked via Node `child_process`) |
 | Persistence (Opt-In) | Supabase PostgreSQL REST API (`backend/supabase/schema.sql`) + automatic zero-config local file fallback |
 | Validation & Testing | Zod + Node.js built-in test runner (`node --test`) |
 
@@ -58,6 +59,7 @@ BriefReady bridges the communication gap between non-technical clients and softw
 
 ### Prerequisites
 - Node.js 20+
+- Python 3 with `scikit-learn` and `joblib` (for the two-stage ML requirement classifier; if unavailable, Gemini analysis continues normally)
 - A Google Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey)
 
 ### 1. Install all dependencies
@@ -106,6 +108,47 @@ Open `http://localhost:5000` (Express serves both `/api/*` and the built React S
 ```bash
 npm run test:backend
 ```
+
+---
+
+## AIML Extension: Two-Stage Software Requirement Classification
+
+BriefReady includes a supervised two-stage NLP/ML requirement classifier trained offline and integrated additively into the Express backend without altering the UI, evidence verification, or clarity/ambiguity analysis.
+
+### Architecture & Separation of Concerns
+1. **Stage 1 (Binary Classification):** Classifies each requirement statement as **Functional Requirement** (`FR` + `F`) or **Non-Functional Requirement** (`NFR` + 11 NFR subcategories).
+2. **Stage 2 (12-Class NFR Subtype Classification):** When Stage 1 predicts `Non-Functional Requirement`, Stage 2 identifies the subtype: `Security`, `Performance`, `Usability`, `Availability`, `Operational`, `Look & Feel`, `Scalability`, `Maintainability`, `Legal`, `Fault Tolerance`, `Portability`, or `Generic NFR`.
+3. **Backend Integration:**
+   - Pretrained pipelines ([`backend/ml/models/stage1_fr_nfr_pipeline.joblib`](backend/ml/models/stage1_fr_nfr_pipeline.joblib) and [`backend/ml/models/stage2_nfr_subtype_pipeline.joblib`](backend/ml/models/stage2_nfr_subtype_pipeline.joblib)) are loaded at inference time by [`backend/ml/predict.py`](backend/ml/predict.py) using paths relative to the script's own directory.
+   - [`backend/services/mlClassifierService.js`](backend/services/mlClassifierService.js) invokes Python via `spawn` with sanitized environment variables (no API keys exposed) and graceful fallback.
+   - **Additive Analysis Hook:** `POST /api/analyse` attaches `mlClassification` alongside the unchanged Gemini analysis and programmatic verification report.
+   - **Standalone Endpoint:** `POST /api/ml/classify` accepts `{ "text": "..." }` and returns `{ requirementType, nfrSubtype, stage1, stage2, modelInfo }` (without fabricating probabilities from `LinearSVC` decision margins).
+
+### Dataset & Training Setup
+- **Dataset:** `iamvaibhav100/software-requirements-dataset` (`software_requirements_extended.csv`, **CC0: Public Domain**)
+- **Records:** 977 raw rows (`Type`, `Requirement`), cleaned to **972 unique rows** after removing 1 non-requirement header artifact (`"Fit Criterion"`) and 4 duplicate/conflicting rows to prevent train/test leakage.
+- **Split & Features:** Stratified 70/30 split (**680** train / **292** test overall; **317** train / **135** test for Stage 2 NFR subtypes so all 12 classes including 2-sample `Portability` are represented in both splits) using `TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True, max_features=10000)` inside `sklearn` `Pipeline` objects.
+- **Class Imbalance Handling:** `class_weight='balanced'` for Logistic Regression and Linear SVM (no synthetic samples fabricated).
+
+### Model Comparison Results (Held-Out Test Set)
+
+**Stage 1 — Functional vs. Non-Functional (`n = 292`)**
+
+| Model | Accuracy | Macro Precision | Macro Recall | Macro F1 | Weighted F1 |
+|---|---:|---:|---:|---:|---:|
+| **Linear SVM (`LinearSVC`, selected)** | **0.8870** | **0.8870** | **0.8892** | **0.8868** | **0.8871** |
+| Multinomial Naive Bayes | 0.8699 | 0.8694 | 0.8686 | 0.8690 | 0.8698 |
+| Logistic Regression | 0.8664 | 0.8670 | 0.8690 | 0.8663 | 0.8666 |
+
+**Stage 2 — 12-Class NFR Subtypes (`n = 135`)**
+
+| Model | Accuracy | Macro Precision | Macro Recall | Macro F1 | Weighted F1 |
+|---|---:|---:|---:|---:|---:|
+| **Linear SVM (`LinearSVC`, selected)** | **0.7481** | **0.7155** | **0.6749** | **0.6772** | **0.7384** |
+| Logistic Regression | 0.7333 | 0.7145 | 0.6372 | 0.6460 | 0.7193 |
+| Multinomial Naive Bayes | 0.5111 | 0.3735 | 0.2645 | 0.2672 | 0.4539 |
+
+**End-to-End Two-Stage Test Evaluation (`n = 292`):** Accuracy **0.7774**, Macro F1 **0.6130**, Weighted F1 **0.7773**.
 
 ---
 

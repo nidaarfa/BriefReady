@@ -11,9 +11,11 @@ import analysisRoutes from './routes/analysisRoutes.js';
 import discoveryRoutes from './routes/discoveryRoutes.js';
 import briefRoutes from './routes/briefRoutes.js';
 import ingestRoutes from './routes/ingestRoutes.js';
+import mlRoutes from './routes/mlRoutes.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { getConfiguredModel } from './services/geminiService.js';
 import { getStorageMode } from './services/briefStoreService.js';
+import { areMlModelsPresent } from './services/mlClassifierService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -80,6 +82,7 @@ app.get('/api/health', (_req, res) => {
     status: 'ok',
     aiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
     model: getConfiguredModel(),
+    mlClassifierReady: areMlModelsPresent(),
     storage: 'stateless by default (opt-in share links)',
     shareStorage: getStorageMode(),
   });
@@ -90,6 +93,7 @@ app.use('/api/analyse', analysisRoutes);
 app.use('/api/discovery', discoveryRoutes);
 app.use('/api/briefs', briefRoutes);
 app.use('/api/ingest', ingestRoutes);
+app.use('/api/ml', mlRoutes);
 
 // 404 handler for unknown API routes
 app.use('/api', (_req, res) => {
